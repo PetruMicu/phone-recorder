@@ -30,7 +30,7 @@ Chosen over ESP32 because:
 |---|---|---|
 | VDD | 3.3V | 3.3V only — do not connect to 5V |
 | GND | GND | |
-| SD (data out) | 7 | I2S1_RX (hardware I2S data) |
+| SD (data out) | 8 | I2S1_RX (hardware I2S data) |
 | WS (word select) | 20 | I2S1_LRCLK |
 | SCK (bit clock) | 21 | I2S1_BCLK |
 | L/R | GND | Selects left channel — MUST be GND |
@@ -73,7 +73,7 @@ Teensy 4.1
 ┌─────────────────────┐
 │ 3.3V ───────────────┼──── INMP441 VDD
 │ GND  ───────────────┼──── INMP441 GND, INMP441 L/R, Button GND leg, LED cathode
-│ Pin 7  (I2S1_RX)   ─┼──── INMP441 SD
+│ Pin 8  (I2S1_RX)   ─┼──── INMP441 SD
 │ Pin 20 (I2S1_LRCLK)─┼──── INMP441 WS
 │ Pin 21 (I2S1_BCLK) ─┼──── INMP441 SCK
 │ Pin 2               ─┼──── Button → GND  (INPUT_PULLUP, LOW = pressed)
@@ -108,9 +108,10 @@ Logic is identical — no firmware change needed between prototype and final.
 ```
 INMP441 (hardware I2S, 44100 Hz, 24-bit raw → 16-bit signed PCM)
   └─▶ AudioInputI2S          (Teensy Audio Library object)
-        └─▶ AudioRecordQueue  (53 buffers × 128 samples = ~155 ms headroom)
-              └─▶ loop() drains queue in 256-sample (512-byte) batches
-                    └─▶ SD.write() → MSG_NNN.WAV
+        └─▶ AudioAmplifier    (software gain ×20 — INMP441 output is very low)
+              └─▶ AudioRecordQueue  (53 buffers × 128 samples = ~155 ms headroom)
+                    └─▶ loop() drains queue in 128-sample (256-byte) batches
+                          └─▶ SD.write() → YYYYMMDD/MSG_NNN.WAV
 ```
 
 ---
@@ -136,11 +137,14 @@ Byte 44+    raw 16-bit PCM samples, little-endian
 
 ---
 
-## File Naming
+## File Naming & Directory
 
-- Pattern: `MSG_001.WAV` … `MSG_999.WAV`
-- On boot: scan SD root for all `MSG_NNN.WAV`, find highest N, start from N+1
-- If SD missing or full: LED blinks error pattern, no recording attempted
+- Pattern: `YYYYMMDD/MSG_001.WAV` … `YYYYMMDD/MSG_999.WAV`
+- Directory is the current date from the hardware RTC (`Teensy3Clock`)
+- Fallback if RTC not set (year < 2020): `MESSAGES/MSG_NNN.WAV`
+- On boot: determine directory, scan for all `MSG_NNN.WAV`, start from highest N+1
+- RTC can be set post-boot via Serial: send a Unix timestamp string (e.g. `1748044800`)
+- If SD missing: LED blinks in tight loop, no recording attempted
 
 ---
 
@@ -149,10 +153,12 @@ Byte 44+    raw 16-bit PCM samples, little-endian
 | Constant | Value | Purpose |
 |---|---|---|
 | `SAMPLE_RATE` | 44100 | Hz |
+| `MIC_GAIN` | 20.0 | Software amplifier gain (raise if too quiet, lower if clipping) |
 | `HOOK_PIN` | 2 | Hook switch / button GPIO |
 | `LED_PIN` | 3 | Status LED GPIO |
 | `DEBOUNCE_MS` | 50 | Software debounce window (ms) |
 | `QUEUE_BUFFERS` | 53 | Max AudioRecordQueue buffers on Teensy 4.1 |
+| `RECORD_DIR` | `"MESSAGES"` | Fallback directory when RTC is not set |
 
 ---
 
@@ -161,12 +167,14 @@ Byte 44+    raw 16-bit PCM samples, little-endian
 | Phase | Goal | Status |
 |---|---|---|
 | P1 | PlatformIO init, toolchain verified | ✅ done |
-| P2 | `platformio.ini` — lib_deps, build_flags | ⬜ |
-| P3 | `include/config.h` — pin & constant definitions | ⬜ |
-| P4 | Hook switch debounce — Serial output on press/release | ⬜ |
-| P5 | I2S capture — verify AudioRecordQueue is filling | ⬜ |
-| P6 | SD write — save raw PCM, confirm file on card | ⬜ |
-| P7 | WAV header — open in Audacity, confirm intelligible audio | ⬜ |
-| P8 | Auto-numbering on boot | ⬜ |
+| P2 | `platformio.ini` — lib_deps, build_flags | ✅ done |
+| P3 | `include/config.h` — pin & constant definitions | ✅ done |
+| P4 | Hook switch debounce — Serial output on press/release | ✅ done |
+| P5 | I2S capture — verify AudioRecordQueue is filling | ✅ done |
+| P6 | SD write — save raw PCM, confirm file on card | ✅ done |
+| P7 | WAV header — open in Audacity, confirm intelligible audio | ✅ done |
+| P8 | Auto-numbering on boot | ✅ done |
+| MTP | USB MTP access with auto-refresh (no replug) | ✅ done |
+| RTC | Date-based directories + serial time-set | ✅ done |
 | P9 | Power test on LiPo | ⬜ |
 | P10 | Fit into phone chassis | ⬜ |
